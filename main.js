@@ -379,6 +379,11 @@ class Game {
         this.aiAssistBtn = document.getElementById('ai-assist-btn');
         this.aiAssistEnabled = false;
         this.aiAssistInterval = null;
+        this.aiContext = {
+            lastActions: null,
+            lastOutcome: null, // 'success', 'failure', 'pending'
+            failureReason: null
+        };
         if (this.aiAssistBtn) {
             this.aiAssistBtn.onclick = () => this.toggleAIAssist();
         }
@@ -576,7 +581,19 @@ class Game {
 
     async analyzeAndAct(imageUrl) {
         if (!this.aiAssistEnabled) return;
+
+        // Construct context-aware prompt
+        let contextText = "Analyze the screen and determine the next actions to solve the CAPTCHA.";
         
+        if (this.aiContext.lastOutcome === 'failure') {
+            contextText += `\n\nCRITICAL: The previous attempt FAILED.
+Previous Plan: ${JSON.stringify(this.aiContext.lastActions)}
+Failure Reason: "${this.aiContext.failureReason}"
+INSTRUCTION: Analyze why the previous plan failed (e.g. missed grid items, wrong slider position, typo). Adjust your strategy. Do not repeat the exact same actions if the state is unchanged.`;
+        } else if (this.aiContext.lastOutcome === 'success') {
+            contextText += "\n\nNote: Previous stage completed successfully. Proceed with the current challenge.";
+        }
+
         const systemPrompt = `
 You are an autonomous agent using a virtual mouse to solve CAPTCHA puzzles.
 Analyze the provided image and generate a sequence of actions to solve it.
@@ -587,11 +604,11 @@ The screen might show:
 3. Text/Math input -> Click input, type answer, click VERIFY.
 4. Slider puzzle -> Drag slider thumb to matching target hole.
 5. Drawing task (Draw a heart/circle/smile) -> Draw the shape.
-6. Success/Failure screens -> Click "Level X" or "RETRY".
+6. Success/Failure screens -> Click "Level X" or "RETRY" or "RE-VERIFY".
 
 Return JSON only:
 {
-  "reasoning": "I see...",
+  "reasoning": "I see [description]. My previous attempt [failed/succeeded]. I will now...",
   "actions": [
     { 
       "tool": "click" | "drag_slider" | "type" | "draw_shape",
@@ -614,7 +631,7 @@ Return JSON only:
                     {
                         role: "user",
                         content: [
-                            { type: "text", text: "What actions solve this screen?" },
+                            { type: "text", text: contextText },
                             { type: "image_url", image_url: { url: imageUrl } }
                         ]
                     }
@@ -632,6 +649,10 @@ Return JSON only:
 
     async executePlan(actions) {
         if (!actions || !Array.isArray(actions)) return;
+
+        // Store actions for context tracking
+        this.aiContext.lastActions = actions;
+        this.aiContext.lastOutcome = 'pending';
 
         for (const action of actions) {
             if (!this.aiAssistEnabled) break;
@@ -787,6 +808,11 @@ Return JSON only:
 
     // Called when user passes a stage
     nextStage() {
+        // AI Context Update - Success
+        this.aiContext.lastOutcome = 'success';
+        this.aiContext.lastActions = null; 
+        this.aiContext.failureReason = null;
+
         // reset failure count for this stage on success
         const stage = this.stages[this.currentStageIndex];
         if (stage && stage.id) this.failureCounts[stage.id] = 0;
@@ -794,12 +820,23 @@ Return JSON only:
         audio.play('success');
         this.currentStageIndex++;
         this.renderStage();
+
+        // Trigger AI for next stage faster
+        if (this.aiAssistEnabled) {
+            if (this.aiAssistInterval) clearInterval(this.aiAssistInterval);
+            this.aiAssistInterval = setInterval(() => this.runAIAssistCycle(), 7000);
+            setTimeout(() => this.runAIAssistCycle(), 1500);
+        }
     }
 
     // Called when user fails a stage attempt
     failStage(message) {
         audio.play('fail');
         if (message) this.speak(message);
+
+        // AI Context Update - Failure
+        this.aiContext.lastOutcome = 'failure';
+        this.aiContext.failureReason = message || "Incorrect verification";
 
         // increment failure count for current stage
         const stage = this.stages[this.currentStageIndex];
@@ -808,12 +845,17 @@ Return JSON only:
             // If failures exceed limit, show robot screen
             if (this.failureCounts[stage.id] >= this.FAILURE_LIMIT) {
                 this.renderRobotScreen();
+                // Trigger AI immediately to see the robot screen so it can retry
+                if (this.aiAssistEnabled) setTimeout(() => this.runAIAssistCycle(), 500);
                 return;
             }
         }
 
         this.app.classList.add('shake');
         setTimeout(() => this.app.classList.remove('shake'), 500);
+
+        // Trigger AI to learn from mistake immediately
+        if (this.aiAssistEnabled) setTimeout(() => this.runAIAssistCycle(), 1000);
     }
 
     // Displayed when failure threshold reached
