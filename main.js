@@ -725,9 +725,11 @@ Analyze the provided image and generate a sequence of actions to solve it.
 
 The screen might show:
 1. "I'm not a robot" checkbox -> Click it.
-2. Grid selection (Select all X) -> Look closely at each cell. Click ALL matching images. 
-   IMPORTANT: For Grid, after selecting images, use "verify_grid" tool to double-check selections before submitting.
-3. Text/Math input -> Click input, type answer, click VERIFY.
+2. Grid selection (Select all X) -> 
+   - Identify which squares match the target description.
+   - Return click actions for ALL matching "grid_index_N" (0-8).
+   - ALWAYS append a "verify_grid" action at the end of your list for Grid puzzles. Do NOT click verify_button directly for Grids.
+3. Text/Math input -> Click input, type answer, click verify_button.
 4. Slider puzzle -> Drag slider thumb to matching target hole.
 5. Drawing task -> Draw the shape.
 6. Success/Failure screens -> Click "Level X" or "RETRY".
@@ -738,7 +740,7 @@ Return JSON only:
   "actions": [
     { 
       "tool": "click" | "drag_slider" | "type" | "draw_shape" | "verify_grid",
-      "target": "checkbox" | "grid_index_N" | "verify_button" | "input_field" | "retry_button" | "next_level_button",
+      "target": "checkbox" | "grid_index_N" | "verify_button" | "input_field" | "retry_button" | "next_level_button" | "reverify_button",
       "text": "string (for type)",
       "slider_percent": 0.0 to 1.0 (for drag_slider),
       "shape": "heart" | "circle" | "smile" (for draw_shape)
@@ -746,7 +748,7 @@ Return JSON only:
   ]
 }
 
-- For Grid: use "verify_grid" as the last action instead of clicking verify_button immediately.
+- For Grid: Select images -> verify_grid.
 - For Slider: estimate the absolute position (0.0 to 1.0).
 `;
 
@@ -773,9 +775,20 @@ Return JSON only:
         }
     }
 
-    async performGridVerification() {
+    async performGridVerification(depth = 0) {
+        // Safety break: if we've tried verifying and fixing too many times, just click verify to progress or fail.
+        if (depth > 2) {
+            console.log("Grid verification recursion limit reached. Clicking verify.");
+            const btn = document.querySelector('.verify-btn');
+            if (btn) {
+                const r = btn.getBoundingClientRect();
+                await this.mouse.click(r.left + r.width/2, r.top + r.height/2);
+            }
+            return;
+        }
+
         // Pause briefly to let any previous clicks register visually
-        await new Promise(r => setTimeout(r, 400));
+        await new Promise(r => setTimeout(r, 600));
         
         const imageUrl = await this.captureScreen();
         if (!imageUrl) return;
@@ -786,12 +799,19 @@ Return JSON only:
                     { 
                         role: "system", 
                         content: `You are verifying a Grid CAPTCHA.
-Analyze the image. Have all the target items been selected (marked with a checkmark)? 
-Are there any wrong items selected?
-If perfect, return action to click verify_button.
-If mistakes, return actions to click the grid items to toggle them (select missing, deselect wrong), then verify_grid again.
+Analyze the image carefully.
+1. Read the instruction text at the top to know the target (e.g., "Select all traffic lights").
+2. Inspect the 3x3 grid. Items with a CHECKMARK overlay are currently selected.
+3. Decide if the current selection is correct.
+   - Are all valid targets selected?
+   - Are any invalid items selected?
 
-Return JSON: { "actions": [...] }`
+If the selection looks correct (or you are unsure/stuck), return action to click "verify_button".
+If there are DEFINITE mistakes, return actions to click the specific "grid_index_N" items to toggle them (0=top-left, 8=bottom-right).
+After toggle actions, include "verify_grid" to check again.
+
+Example Correct: { "actions": [{ "tool": "click", "target": "verify_button" }] }
+Example Mistake: { "actions": [{ "tool": "click", "target": "grid_index_2" }, { "tool": "verify_grid" }] }`
                     },
                     {
                         role: "user",
@@ -805,15 +825,22 @@ Return JSON: { "actions": [...] }`
             });
 
             const result = JSON.parse(completion.content);
-            console.log("Grid Verification Result:", result);
+            console.log(`Grid Verification (Depth ${depth}):`, result);
             
             if (result.actions && result.actions.length > 0) {
-                 await this.executePlan(result.actions);
+                 await this.executePlan(result.actions, depth + 1);
+            } else {
+                 // No actions implies done? Click verify.
+                 const btn = document.querySelector('.verify-btn');
+                 if (btn) {
+                    const r = btn.getBoundingClientRect();
+                    await this.mouse.click(r.left + r.width/2, r.top + r.height/2);
+                 }
             }
 
         } catch (e) {
             console.error("Grid verification failed", e);
-            // Fallback: just click verify if verification fails
+            // Fallback: just click verify
             const btn = document.querySelector('.verify-btn');
             if (btn) {
                 const r = btn.getBoundingClientRect();
@@ -822,12 +849,14 @@ Return JSON: { "actions": [...] }`
         }
     }
 
-    async executePlan(actions) {
+    async executePlan(actions, recursionDepth = 0) {
         if (!actions || !Array.isArray(actions)) return;
 
-        // Store actions for context tracking
-        this.aiContext.lastActions = actions;
-        this.aiContext.lastOutcome = 'pending';
+        // Store actions for context tracking (only for top level)
+        if (recursionDepth === 0) {
+            this.aiContext.lastActions = actions;
+            this.aiContext.lastOutcome = 'pending';
+        }
 
         for (const action of actions) {
             if (!this.aiAssistEnabled) break;
@@ -840,6 +869,8 @@ Return JSON: { "actions": [...] }`
                         const x = rect.left + rect.width / 2;
                         const y = rect.top + rect.height / 2;
                         await this.mouse.click(x, y);
+                    } else {
+                         console.warn("Target not found:", action.target);
                     }
                 } else if (action.tool === 'type') {
                     const el = document.querySelector('.captcha-input');
@@ -849,7 +880,7 @@ Return JSON: { "actions": [...] }`
                         await this.mouse.type(action.text);
                     }
                 } else if (action.tool === 'verify_grid') {
-                    await this.performGridVerification();
+                    await this.performGridVerification(recursionDepth);
                 } else if (action.tool === 'drag_slider') {
                     await this.performSmartSliderDrag(action);
                 } else if (action.tool === 'draw_shape') {
@@ -875,6 +906,7 @@ Return JSON: { "actions": [...] }`
         if (targetName === 'checkbox') return document.getElementById('start-checkbox');
         if (targetName === 'verify_button') return document.querySelector('.verify-btn');
         if (targetName === 'retry_button') return document.querySelector('.verify-btn'); // Reuse generic verify btn class usually
+        if (targetName === 'reverify_button') return document.getElementById('reverify-btn');
         if (targetName === 'next_level_button') return document.getElementById('level-btn');
         
         if (targetName.startsWith('grid_index_')) {
