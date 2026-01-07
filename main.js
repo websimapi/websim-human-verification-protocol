@@ -398,7 +398,8 @@ class Game {
         
         this.aiAssistBtn = document.getElementById('ai-assist-btn');
         this.aiAssistEnabled = false;
-        this.aiAssistInterval = null;
+        this._aiTimer = null;
+        this._isAiRunning = false;
         this.aiContext = {
             lastActions: null,
             lastOutcome: null, // 'success', 'failure', 'pending'
@@ -532,13 +533,10 @@ class Game {
         this.updateAIAssistUI();
 
         if (this.aiAssistEnabled) {
-            this.runAIAssistCycle(); // Run immediately
-            this.aiAssistInterval = setInterval(() => this.runAIAssistCycle(), 7000);
+            this.runAIAssistCycle();
         } else {
-            if (this.aiAssistInterval) {
-                clearInterval(this.aiAssistInterval);
-                this.aiAssistInterval = null;
-            }
+            clearTimeout(this._aiTimer);
+            this._aiTimer = null;
         }
     }
 
@@ -554,7 +552,8 @@ class Game {
     }
 
     async runAIAssistCycle() {
-        if (!this.aiAssistEnabled) return;
+        if (!this.aiAssistEnabled || this._isAiRunning) return;
+        this._isAiRunning = true;
         this.aiAssistBtn.style.opacity = '0.5';
         
         try {
@@ -565,7 +564,14 @@ class Game {
         } catch (e) {
             console.error('AI Assist Cycle Error:', e);
         } finally {
+            this._isAiRunning = false;
             if (this.aiAssistBtn) this.aiAssistBtn.style.opacity = '1';
+            
+            // Start cooldown only after actions have finished
+            if (this.aiAssistEnabled) {
+                clearTimeout(this._aiTimer);
+                this._aiTimer = setTimeout(() => this.runAIAssistCycle(), 3000);
+            }
         }
     }
 
@@ -719,28 +725,29 @@ Analyze the provided image and generate a sequence of actions to solve it.
 
 The screen might show:
 1. "I'm not a robot" checkbox -> Click it.
-2. Grid selection (Select all X) -> Look closely at each cell. Click ALL matching images. If previous attempt failed, select/deselect to correct. Then click VERIFY.
+2. Grid selection (Select all X) -> Look closely at each cell. Click ALL matching images. 
+   IMPORTANT: For Grid, after selecting images, use "verify_grid" tool to double-check selections before submitting.
 3. Text/Math input -> Click input, type answer, click VERIFY.
-4. Slider puzzle -> Drag slider thumb to matching target hole. If the thumb is already moved (from a failed attempt), adjust your target percentage to correct the error.
-5. Drawing task (Draw a heart/circle/smile) -> Draw the shape.
-6. Success/Failure screens -> Click "Level X" or "RETRY" or "RE-VERIFY".
+4. Slider puzzle -> Drag slider thumb to matching target hole.
+5. Drawing task -> Draw the shape.
+6. Success/Failure screens -> Click "Level X" or "RETRY".
 
 Return JSON only:
 {
-  "reasoning": "I see [description]. My previous attempt [failed/succeeded]. The thumb is at X, target is at Y. I will now...",
+  "reasoning": "string",
   "actions": [
     { 
-      "tool": "click" | "drag_slider" | "type" | "draw_shape",
+      "tool": "click" | "drag_slider" | "type" | "draw_shape" | "verify_grid",
       "target": "checkbox" | "grid_index_N" | "verify_button" | "input_field" | "retry_button" | "next_level_button",
-      "text": "string (for type tool)",
+      "text": "string (for type)",
       "slider_percent": 0.0 to 1.0 (for drag_slider),
       "shape": "heart" | "circle" | "smile" (for draw_shape)
     }
   ]
 }
 
-- For Grid: target is "grid_index_0" through "grid_index_8". 0 is top-left, 8 is bottom-right.
-- For Slider: estimate the absolute position (0.0 to 1.0) along the track where the thumb should end up. 0.0 is far left, 1.0 is far right.
+- For Grid: use "verify_grid" as the last action instead of clicking verify_button immediately.
+- For Slider: estimate the absolute position (0.0 to 1.0).
 `;
 
         try {
@@ -763,6 +770,55 @@ Return JSON only:
             await this.executePlan(result.actions);
         } catch (e) {
             console.error("AI Error:", e);
+        }
+    }
+
+    async performGridVerification() {
+        // Pause briefly to let any previous clicks register visually
+        await new Promise(r => setTimeout(r, 400));
+        
+        const imageUrl = await this.captureScreen();
+        if (!imageUrl) return;
+
+        try {
+            const completion = await websim.chat.completions.create({
+                messages: [
+                    { 
+                        role: "system", 
+                        content: `You are verifying a Grid CAPTCHA.
+Analyze the image. Have all the target items been selected (marked with a checkmark)? 
+Are there any wrong items selected?
+If perfect, return action to click verify_button.
+If mistakes, return actions to click the grid items to toggle them (select missing, deselect wrong), then verify_grid again.
+
+Return JSON: { "actions": [...] }`
+                    },
+                    {
+                        role: "user",
+                        content: [
+                            { type: "text", text: "Verify the grid selections." },
+                            { type: "image_url", image_url: { url: imageUrl } }
+                        ]
+                    }
+                ],
+                json: true
+            });
+
+            const result = JSON.parse(completion.content);
+            console.log("Grid Verification Result:", result);
+            
+            if (result.actions && result.actions.length > 0) {
+                 await this.executePlan(result.actions);
+            }
+
+        } catch (e) {
+            console.error("Grid verification failed", e);
+            // Fallback: just click verify if verification fails
+            const btn = document.querySelector('.verify-btn');
+            if (btn) {
+                const r = btn.getBoundingClientRect();
+                await this.mouse.click(r.left + r.width/2, r.top + r.height/2);
+            }
         }
     }
 
@@ -792,6 +848,8 @@ Return JSON only:
                         await this.mouse.click(rect.left + rect.width/2, rect.top + rect.height/2);
                         await this.mouse.type(action.text);
                     }
+                } else if (action.tool === 'verify_grid') {
+                    await this.performGridVerification();
                 } else if (action.tool === 'drag_slider') {
                     await this.performSmartSliderDrag(action);
                 } else if (action.tool === 'draw_shape') {
@@ -928,9 +986,8 @@ Return JSON only:
 
         // Trigger AI for next stage faster
         if (this.aiAssistEnabled) {
-            if (this.aiAssistInterval) clearInterval(this.aiAssistInterval);
-            this.aiAssistInterval = setInterval(() => this.runAIAssistCycle(), 7000);
-            setTimeout(() => this.runAIAssistCycle(), 1500);
+            clearTimeout(this._aiTimer);
+            this._aiTimer = setTimeout(() => this.runAIAssistCycle(), 1500);
         }
     }
 
@@ -960,7 +1017,10 @@ Return JSON only:
         setTimeout(() => this.app.classList.remove('shake'), 500);
 
         // Trigger AI to learn from mistake immediately
-        if (this.aiAssistEnabled) setTimeout(() => this.runAIAssistCycle(), 1000);
+        if (this.aiAssistEnabled) {
+            clearTimeout(this._aiTimer);
+            this._aiTimer = setTimeout(() => this.runAIAssistCycle(), 1000);
+        }
     }
 
     // Displayed when failure threshold reached
