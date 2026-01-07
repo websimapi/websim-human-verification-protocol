@@ -1,6 +1,7 @@
 import { audio } from './AudioProvider.js';
 import confetti from 'canvas-confetti';
 import { toPng } from 'html-to-image';
+import html2canvas from 'html2canvas';
 
 class VirtualMouse {
     constructor() {
@@ -321,9 +322,9 @@ function makeLevelStages(level) {
     // Apply level-based tweaks
     stages.forEach(st => {
         if (st.type === 'slider') {
-            // tighten precision per level
+            // tighten precision per level, but don't go below 6px to remain solvable by AI vision
             const base = st.precision || 15;
-            st.precision = Math.max(3, base - (level - 1) * 5);
+            st.precision = Math.max(6, base - (level - 1) * 5);
         }
 
         if (st.type === 'math') {
@@ -539,34 +540,47 @@ class Game {
         this.aiAssistBtn.style.opacity = '0.5';
         
         let dataUrl;
+        const elementToCapture = document.querySelector('.captcha-container');
+        if (!elementToCapture) return;
+        
         try {
-            const elementToCapture = document.querySelector('.captcha-container');
-            if (!elementToCapture) return;
-            
             // Hide mouse before capture
             this.mouse.hide();
             
+            // Attempt 1: html-to-image
             try {
                 dataUrl = await toPng(elementToCapture, {
                     skipAutoScale: true,
-                    pixelRatio: 1
+                    pixelRatio: 1,
+                    cacheBust: true
                 });
             } catch (captureError) {
-                console.warn("Capture failed, trying backup method", captureError);
-                // Fallback is tricky without context, we'll try to recover
-                return;
+                console.warn("Primary capture failed, trying backup (html2canvas)", captureError);
+                try {
+                    const canvas = await html2canvas(elementToCapture, {
+                        useCORS: true,
+                        logging: false,
+                        scale: 1
+                    });
+                    dataUrl = canvas.toDataURL('image/png');
+                } catch (backupError) {
+                    console.error("All capture methods failed", backupError);
+                    this.mouse.show();
+                    return;
+                }
             }
             
             this.mouse.show();
 
-            // If dataURL is somehow problematic, upload it
-            if (dataUrl.length > 1000000) { // Large image heuristic
+            // If dataURL is massive, upload it to avoid payload limits
+            if (dataUrl.length > 1000000) { 
                  try {
                      const blob = await (await fetch(dataUrl)).blob();
                      const uploaded = await websim.upload(blob);
-                     dataUrl = uploaded.url; // Use remote URL
+                     dataUrl = uploaded.url;
                  } catch(uploadError) {
                      console.error("Failed to upload large image", uploadError);
+                     // Proceed with dataUrl if upload fails, might still work
                  }
             }
 
@@ -600,15 +614,15 @@ Analyze the provided image and generate a sequence of actions to solve it.
 
 The screen might show:
 1. "I'm not a robot" checkbox -> Click it.
-2. Grid selection (Select all X) -> Click matching images, then click VERIFY.
+2. Grid selection (Select all X) -> Look closely at each cell. Click ALL matching images. If previous attempt failed, select/deselect to correct. Then click VERIFY.
 3. Text/Math input -> Click input, type answer, click VERIFY.
-4. Slider puzzle -> Drag slider thumb to matching target hole.
+4. Slider puzzle -> Drag slider thumb to matching target hole. If the thumb is already moved (from a failed attempt), adjust your target percentage to correct the error.
 5. Drawing task (Draw a heart/circle/smile) -> Draw the shape.
 6. Success/Failure screens -> Click "Level X" or "RETRY" or "RE-VERIFY".
 
 Return JSON only:
 {
-  "reasoning": "I see [description]. My previous attempt [failed/succeeded]. I will now...",
+  "reasoning": "I see [description]. My previous attempt [failed/succeeded]. The thumb is at X, target is at Y. I will now...",
   "actions": [
     { 
       "tool": "click" | "drag_slider" | "type" | "draw_shape",
@@ -621,7 +635,7 @@ Return JSON only:
 }
 
 - For Grid: target is "grid_index_0" through "grid_index_8". 0 is top-left, 8 is bottom-right.
-- For Slider: estimate percentage from left (0.0) to right (1.0) where the thumb should be dropped.
+- For Slider: estimate the absolute position (0.0 to 1.0) along the track where the thumb should end up. 0.0 is far left, 1.0 is far right.
 `;
 
         try {
@@ -1149,8 +1163,8 @@ Return JSON only:
                 this.nextStage();
             } else {
                 this.failStage("Inaccurate physical alignment. Please try again.");
-                currentX = 0;
-                thumb.style.transform = `translateX(0px)`;
+                // We do NOT reset currentX or thumb position here.
+                // This allows the user (or AI) to see their error and adjust from the current position.
             }
         };
 
