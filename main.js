@@ -84,31 +84,50 @@ class VirtualMouse {
         this.updatePos(); // Reset scale
     }
 
+    down(x, y) {
+        this.el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(0.8)`;
+        const target = document.elementFromPoint(x, y);
+        if (target) {
+            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: x, clientY: y, view: window }));
+        }
+    }
+
+    up(x, y) {
+        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: x, clientY: y, view: window }));
+        this.el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1)`; 
+        this.updatePos();
+    }
+
+    async dragTo(x, y, duration = 500) {
+        const startX = this.x;
+        const startY = this.y;
+        const startTime = performance.now();
+
+        return new Promise(resolve => {
+            const step = (now) => {
+                const elapsed = now - startTime;
+                const p = Math.min(elapsed / duration, 1);
+                // Ease out quart
+                const ease = 1 - Math.pow(1 - p, 4);
+                
+                const cx = startX + (x - startX) * ease;
+                const cy = startY + (y - startY) * ease;
+                this.setPos(cx, cy);
+                window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx, clientY: cy, view: window }));
+
+                if (p < 1) requestAnimationFrame(step);
+                else resolve();
+            };
+            requestAnimationFrame(step);
+        });
+    }
+
     async drag(startX, startY, endX, endY) {
         await this.move(startX, startY);
-        
-        // Mousedown
-        this.el.style.transform = `translate3d(${startX}px, ${startY}px, 0) scale(0.8)`;
-        const target = document.elementFromPoint(startX, startY);
-        if (target) {
-            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: startX, clientY: startY, view: window }));
-        }
+        this.down(startX, startY);
         await new Promise(r => setTimeout(r, 100));
-
-        // Dragging
-        const steps = 30;
-        for (let i = 1; i <= steps; i++) {
-            const p = i / steps;
-            const cx = startX + (endX - startX) * p;
-            const cy = startY + (endY - startY) * p;
-            this.setPos(cx, cy);
-            window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx, clientY: cy, view: window }));
-            await new Promise(r => setTimeout(r, 16));
-        }
-
-        // Mouseup
-        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: endX, clientY: endY, view: window }));
-        this.updatePos();
+        await this.dragTo(endX, endY, 500);
+        this.up(endX, endY);
         await new Promise(r => setTimeout(r, 200));
     }
 
@@ -536,61 +555,147 @@ class Game {
 
     async runAIAssistCycle() {
         if (!this.aiAssistEnabled) return;
-        
         this.aiAssistBtn.style.opacity = '0.5';
         
-        let dataUrl;
-        const elementToCapture = document.querySelector('.captcha-container');
-        if (!elementToCapture) return;
-        
         try {
-            // Hide mouse before capture
-            this.mouse.hide();
-            
-            // Attempt 1: html-to-image
-            try {
-                dataUrl = await toPng(elementToCapture, {
-                    skipAutoScale: true,
-                    pixelRatio: 1,
-                    cacheBust: true
-                });
-            } catch (captureError) {
-                console.warn("Primary capture failed, trying backup (html2canvas)", captureError);
-                try {
-                    const canvas = await html2canvas(elementToCapture, {
-                        useCORS: true,
-                        logging: false,
-                        scale: 1
-                    });
-                    dataUrl = canvas.toDataURL('image/png');
-                } catch (backupError) {
-                    console.error("All capture methods failed", backupError);
-                    this.mouse.show();
-                    return;
-                }
+            const dataUrl = await this.captureScreen();
+            if (dataUrl) {
+                await this.analyzeAndAct(dataUrl);
             }
-            
-            this.mouse.show();
-
-            // If dataURL is massive, upload it to avoid payload limits
-            if (dataUrl.length > 1000000) { 
-                 try {
-                     const blob = await (await fetch(dataUrl)).blob();
-                     const uploaded = await websim.upload(blob);
-                     dataUrl = uploaded.url;
-                 } catch(uploadError) {
-                     console.error("Failed to upload large image", uploadError);
-                     // Proceed with dataUrl if upload fails, might still work
-                 }
-            }
-
-            await this.analyzeAndAct(dataUrl);
-
         } catch (e) {
             console.error('AI Assist Cycle Error:', e);
         } finally {
             if (this.aiAssistBtn) this.aiAssistBtn.style.opacity = '1';
         }
+    }
+
+    async captureScreen() {
+        const elementToCapture = document.querySelector('.captcha-container');
+        if (!elementToCapture) return null;
+        
+        let dataUrl = null;
+        this.mouse.hide();
+        
+        try {
+            // Attempt 1: html-to-image
+            dataUrl = await toPng(elementToCapture, {
+                skipAutoScale: true,
+                pixelRatio: 1,
+                cacheBust: true
+            });
+        } catch (captureError) {
+            console.warn("Primary capture failed, trying backup (html2canvas)", captureError);
+            try {
+                const canvas = await html2canvas(elementToCapture, {
+                    useCORS: true,
+                    logging: false,
+                    scale: 1
+                });
+                dataUrl = canvas.toDataURL('image/png');
+            } catch (backupError) {
+                console.error("All capture methods failed", backupError);
+                this.mouse.show();
+                return null;
+            }
+        }
+        
+        this.mouse.show();
+
+        // If dataURL is massive, upload it to avoid payload limits
+        if (dataUrl && dataUrl.length > 1000000) { 
+             try {
+                 const blob = await (await fetch(dataUrl)).blob();
+                 const uploaded = await websim.upload(blob);
+                 return uploaded.url;
+             } catch(uploadError) {
+                 console.error("Failed to upload large image", uploadError);
+             }
+        }
+        return dataUrl;
+    }
+
+    async performSmartSliderDrag(action) {
+        const thumb = document.querySelector('.slider-thumb');
+        const track = document.querySelector('.slider-track');
+        if (!thumb || !track) return;
+
+        const thumbRect = thumb.getBoundingClientRect();
+        const trackRect = track.getBoundingClientRect();
+        
+        // Initial move
+        const startX = thumbRect.left + thumbRect.width / 2;
+        const startY = thumbRect.top + thumbRect.height / 2;
+        const availableWidth = trackRect.width - thumbRect.width;
+        
+        // Move to start and hold
+        await this.mouse.move(startX, startY);
+        this.mouse.down(startX, startY);
+        await new Promise(r => setTimeout(r, 100));
+
+        // Drag to estimated initial position
+        let currentTargetX = trackRect.left + (availableWidth * action.slider_percent) + thumbRect.width/2;
+        await this.mouse.dragTo(currentTargetX, startY, 600);
+        
+        // Refinement Loop
+        const MAX_ATTEMPTS = 3;
+        for (let i = 0; i < MAX_ATTEMPTS; i++) {
+            // Pause to let UI settle
+            await new Promise(r => setTimeout(r, 300));
+            
+            // Capture current state
+            const imageUrl = await this.captureScreen();
+            if (!imageUrl) break;
+
+            // Ask AI for adjustment
+            try {
+                const completion = await websim.chat.completions.create({
+                    messages: [
+                        { 
+                            role: "system", 
+                            content: `You are a precision slider calibration assistant. 
+Analyze the image. The slider thumb (circular handle) needs to align with the target hole (dashed outline).
+Return JSON only:
+{
+  "aligned": boolean, // true if visually aligned within 5% tolerance
+  "adjustment": number // -1.0 to 1.0. Negative moves Left, Positive moves Right. value represents percentage of total track width.
+}
+Example: thumb needs to move slightly right -> {"aligned": false, "adjustment": 0.05}`
+                        },
+                        {
+                            role: "user",
+                            content: [
+                                { type: "text", text: "Check alignment and provide adjustment." },
+                                { type: "image_url", image_url: { url: imageUrl } }
+                            ]
+                        }
+                    ],
+                    json: true
+                });
+
+                const result = JSON.parse(completion.content);
+                console.log(`Slider Refinement attempt ${i+1}:`, result);
+
+                if (result.aligned || Math.abs(result.adjustment) < 0.01) {
+                    break;
+                }
+
+                // Apply adjustment
+                const pixelAdjustment = availableWidth * result.adjustment;
+                currentTargetX += pixelAdjustment;
+                // Clamp
+                currentTargetX = Math.max(trackRect.left + thumbRect.width/2, Math.min(trackRect.right - thumbRect.width/2, currentTargetX));
+
+                await this.mouse.dragTo(currentTargetX, startY, 400);
+
+            } catch (e) {
+                console.error("Refinement failed", e);
+                break;
+            }
+        }
+
+        // Release
+        await new Promise(r => setTimeout(r, 200));
+        this.mouse.up(currentTargetX, startY);
     }
 
     async analyzeAndAct(imageUrl) {
@@ -688,21 +793,7 @@ Return JSON only:
                         await this.mouse.type(action.text);
                     }
                 } else if (action.tool === 'drag_slider') {
-                    const thumb = document.querySelector('.slider-thumb');
-                    const track = document.querySelector('.slider-track');
-                    if (thumb && track) {
-                        const thumbRect = thumb.getBoundingClientRect();
-                        const trackRect = track.getBoundingClientRect();
-                        
-                        const startX = thumbRect.left + thumbRect.width / 2;
-                        const startY = thumbRect.top + thumbRect.height / 2;
-                        
-                        // Calculate target pixels based on percentage relative to available width
-                        const availableWidth = trackRect.width - thumbRect.width;
-                        const targetX = trackRect.left + (availableWidth * action.slider_percent) + thumbRect.width/2;
-                        
-                        await this.mouse.drag(startX, startY, targetX, startY);
-                    }
+                    await this.performSmartSliderDrag(action);
                 } else if (action.tool === 'draw_shape') {
                     const canvas = document.getElementById('drawing-canvas');
                     if (canvas) {
