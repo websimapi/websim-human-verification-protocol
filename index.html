@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Human Verification Protocol</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app">
+        <div class="captcha-container">
+            <header>
+                <div class="header-top">
+                    <div class="header-content">
+                        <h1>Identity Verification</h1>
+                    </div>
+                    <button id="tts-toggle" class="settings-btn" title="Toggle Text-to-Speech">
+                        <!-- Icon will be injected by JS -->
+                    </button>
+                    <button id="auto-solve" class="settings-btn" title="Auto-solve level" style="margin-left:8px;">
+                        <svg viewBox="0 0 24 24" fill="currentColor" style="width:20px;height:20px;"><path d="M12 2a10 10 0 1 0 10 10A10.011 10.011 0 0 0 12 2zm1 15h-2v-2h2zm0-4h-2V7h2z"/></svg>
+                    </button>
+                    <button id="ai-assist-btn" class="settings-btn" title="Toggle AI Assistant" style="margin-left:8px;">
+                        <svg viewBox="0 0 24 24" fill="currentColor" style="width:20px;height:20px;">
+                            <path d="M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12A6,6 0 0,0 12,6M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8Z" />
+                        </svg>
+                    </button>
+                </div>
+                <p id="instruction">Please wait, analyzing behavioral patterns...</p>
+                <div class="progress-bar">
+                    <div id="progress-fill"></div>
+                </div>
+            </header>
+
+            <main id="game-stage">
+                <!-- Content injected by JS -->
+                <div class="loading-spinner"></div>
+            </main>
+
+            <footer>
+                <div class="status-badge">
+                    <span id="status-text">SECURE SESSION</span>
+                </div>
+                <div class="brand">
+                    <span>ReCAPTCHA-Z</span>
+                </div>
+            </footer>
+        </div>
+    </div>
+    <script type="importmap">
+    {
+        "imports": {
+            "canvas-confetti": "https://esm.sh/canvas-confetti@1.6.0",
+            "html2canvas": "https://esm.sh/html2canvas@1.4.1"
+        }
+    }
+    </script>
+    <script type="module" src="main.js"></script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>

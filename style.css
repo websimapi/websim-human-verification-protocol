@@ -1,0 +1,378 @@
+:root {
+    --primary: #4285f4;
+    --bg: #f5f5f5;
+    --surface: #ffffff;
+    --text: #3c4043;
+    --border: #dadce0;
+    --error: #d93025;
+    --success: #1e8e3e;
+}
+
+* {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body, html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--bg);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+}
+
+#app {
+    width: 100%;
+    height: 100%;
+    max-width: 500px;
+    max-height: 800px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+}
+
+.captcha-container {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+}
+
+header {
+    padding: 20px;
+    border-bottom: 1px solid var(--border);
+    position: relative;
+}
+
+.header-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.settings-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 8px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s;
+    color: #5f6368;
+}
+
+.settings-btn:hover {
+    background: #f1f3f4;
+}
+
+.settings-btn svg {
+    width: 20px;
+    height: 20px;
+}
+
+h1 {
+    font-size: 1.2rem;
+    margin: 0;
+    color: var(--text);
+}
+
+#instruction {
+    margin: 8px 0 0;
+    font-size: 0.9rem;
+    color: #5f6368;
+}
+
+.progress-bar {
+    height: 4px;
+    background: #e0e0e0;
+    margin-top: 15px;
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+#progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--primary);
+    transition: width 0.3s ease;
+}
+
+main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    position: relative;
+    overflow-y: auto;
+}
+
+footer {
+    padding: 12px 20px;
+    background: #f8f9fa;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: bold;
+    color: #70757a;
+}
+
+/* Grid Challenge */
+.grid-container {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    margin-bottom: 20px;
+}
+
+.grid-item {
+    aspect-ratio: 1;
+    background-size: cover;
+    background-position: center;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: transform 0.1s;
+    position: relative;
+}
+
+.grid-item.selected {
+    border-color: var(--primary);
+    transform: scale(0.95);
+}
+
+.grid-item.selected::after {
+    content: '✓';
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    background: var(--primary);
+    color: white;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+}
+
+/* Text Challenge */
+.text-challenge-container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    padding: 10px 0;
+}
+
+#captcha-canvas {
+    border: 1px solid var(--border);
+    background: #f9f9f9;
+    border-radius: 4px;
+    max-width: 100%;
+}
+
+.captcha-input {
+    width: 100%;
+    padding: 12px;
+    font-size: 1.2rem;
+    border: 2px solid var(--border);
+    border-radius: 4px;
+    text-align: center;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    outline: none;
+}
+
+.captcha-input:focus {
+    border-color: var(--primary);
+}
+
+/* Slider Challenge */
+.slider-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 30px;
+    padding: 20px 0;
+}
+
+.slider-track {
+    width: 100%;
+    height: 50px;
+    background: #eee;
+    border-radius: 25px;
+    position: relative;
+    border: 1px solid var(--border);
+}
+
+.slider-thumb {
+    width: 60px;
+    height: 60px;
+    background: var(--primary);
+    border-radius: 50%;
+    position: absolute;
+    top: -6px;
+    left: 0;
+    cursor: grab;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+}
+
+.slider-target {
+    position: absolute;
+    top: 0;
+    right: 20px;
+    height: 50px;
+    width: 60px;
+    border: 2px dashed #999;
+    border-radius: 25px;
+}
+
+/* Drawing/Soul Challenge */
+#drawing-canvas {
+    border: 2px dashed var(--border);
+    background: #fff;
+    cursor: crosshair;
+    touch-action: none;
+    width: 100%;
+    max-height: 300px;
+}
+
+/* Start Screen / Checkbox */
+.checkbox-screen {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100%;
+}
+
+.captcha-widget {
+    background: #f9f9f9;
+    border: 1px solid #d3d3d3;
+    border-radius: 3px;
+    padding: 15px;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    width: 300px;
+    box-shadow: 0 0 4px rgba(0,0,0,0.05);
+}
+
+.checkbox-wrapper {
+    position: relative;
+    width: 28px;
+    height: 28px;
+}
+
+.checkbox-box {
+    width: 28px;
+    height: 28px;
+    border: 2px solid #c1c1c1;
+    background: #fff;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: border-color 0.2s;
+}
+
+.checkbox-box:hover {
+    border-color: #b2b2b2;
+}
+
+.checkbox-label {
+    font-family: Roboto, helvetica, arial, sans-serif;
+    font-size: 14px;
+    font-weight: 400;
+    color: #000;
+    flex-grow: 1;
+}
+
+.recaptcha-logo-mini {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+}
+
+.recaptcha-logo-mini img {
+    width: 32px;
+    height: 32px;
+}
+
+.recaptcha-logo-mini span {
+    font-size: 8px;
+    color: #555;
+}
+
+.checkbox-box.checked {
+    border-color: var(--primary);
+}
+
+/* Generic Button */
+.verify-btn {
+    background: var(--primary);
+    color: white;
+    border: none;
+    padding: 12px 24px;
+    border-radius: 4px;
+    font-weight: bold;
+    cursor: pointer;
+    align-self: flex-end;
+}
+
+.verify-btn:disabled {
+    background: #ccc;
+    cursor: not-allowed;
+}
+
+.loading-spinner {
+    width: 40px;
+    height: 40px;
+    border: 4px solid #f3f3f3;
+    border-top: 4px solid var(--primary);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+    margin: auto;
+}
+
+@keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+.shake {
+    animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+}
+
+@keyframes shake {
+    10%, 90% { transform: translate3d(-1px, 0, 0); }
+    20%, 80% { transform: translate3d(2px, 0, 0); }
+    30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+    40%, 60% { transform: translate3d(4px, 0, 0); }
+}
+
+.success-screen {
+    text-align: center;
+    padding: 40px 20px;
+}
+
+.success-icon {
+    font-size: 4rem;
+    color: var(--success);
+    margin-bottom: 20px;
+}
