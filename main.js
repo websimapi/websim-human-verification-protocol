@@ -2,6 +2,158 @@ import { audio } from './AudioProvider.js';
 import confetti from 'canvas-confetti';
 import { toPng } from 'html-to-image';
 
+class VirtualMouse {
+    constructor() {
+        this.el = document.createElement('div');
+        this.el.id = 'virtual-mouse';
+        this.el.style.cssText = `
+            position: fixed; top: 0; left: 0; z-index: 99999; pointer-events: none;
+            width: 24px; height: 24px; margin-left: -2px; margin-top: -2px;
+            transition: transform 0.05s linear;
+            filter: drop-shadow(2px 2px 2px rgba(0,0,0,0.3));
+        `;
+        this.el.innerHTML = `
+            <svg viewBox="0 0 24 24" width="24" height="24">
+                <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" fill="white" stroke="black" stroke-width="2"/>
+            </svg>
+        `;
+        document.body.appendChild(this.el);
+        this.x = window.innerWidth / 2;
+        this.y = window.innerHeight / 2;
+        this.updatePos();
+        this.hide();
+    }
+
+    show() { this.el.style.display = 'block'; }
+    hide() { this.el.style.display = 'none'; }
+
+    setPos(x, y) {
+        this.x = x; this.y = y;
+        this.updatePos();
+    }
+
+    updatePos() {
+        this.el.style.transform = `translate3d(${this.x}px, ${this.y}px, 0)`;
+    }
+
+    async move(targetX, targetY, duration = 800) {
+        this.show();
+        const startX = this.x;
+        const startY = this.y;
+        const startTime = performance.now();
+
+        return new Promise(resolve => {
+            const step = (now) => {
+                const elapsed = now - startTime;
+                const p = Math.min(elapsed / duration, 1);
+                // Ease out quart
+                const ease = 1 - Math.pow(1 - p, 4);
+                
+                const cx = startX + (targetX - startX) * ease;
+                const cy = startY + (targetY - startY) * ease;
+                this.setPos(cx, cy);
+
+                if (p < 1) requestAnimationFrame(step);
+                else resolve();
+            };
+            requestAnimationFrame(step);
+        });
+    }
+
+    async click(x, y) {
+        await this.move(x, y);
+        
+        // Visual click indication
+        this.el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(0.8)`;
+        
+        const target = document.elementFromPoint(x, y);
+        if (target) {
+            const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window };
+            target.dispatchEvent(new MouseEvent('mousedown', opts));
+            target.dispatchEvent(new MouseEvent('mouseup', opts));
+            target.dispatchEvent(new MouseEvent('click', opts));
+            
+            // Handle focus for inputs
+            if (target.tagName === 'INPUT' || target.getAttribute('contenteditable')) {
+                target.focus();
+            }
+        }
+
+        await new Promise(r => setTimeout(r, 150));
+        this.updatePos(); // Reset scale
+    }
+
+    async drag(startX, startY, endX, endY) {
+        await this.move(startX, startY);
+        
+        // Mousedown
+        this.el.style.transform = `translate3d(${startX}px, ${startY}px, 0) scale(0.8)`;
+        const target = document.elementFromPoint(startX, startY);
+        if (target) {
+            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: startX, clientY: startY, view: window }));
+        }
+        await new Promise(r => setTimeout(r, 100));
+
+        // Dragging
+        const steps = 30;
+        for (let i = 1; i <= steps; i++) {
+            const p = i / steps;
+            const cx = startX + (endX - startX) * p;
+            const cy = startY + (endY - startY) * p;
+            this.setPos(cx, cy);
+            window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx, clientY: cy, view: window }));
+            await new Promise(r => setTimeout(r, 16));
+        }
+
+        // Mouseup
+        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: endX, clientY: endY, view: window }));
+        this.updatePos();
+        await new Promise(r => setTimeout(r, 200));
+    }
+
+    async type(text) {
+        const active = document.activeElement;
+        if (!active || active.tagName !== 'INPUT') return;
+        
+        active.value = ""; // Clear first
+        for (const char of text) {
+            active.value += char;
+            active.dispatchEvent(new Event('input', { bubbles: true }));
+            // Random typing delay
+            await new Promise(r => setTimeout(r, 50 + Math.random() * 100));
+        }
+    }
+
+    async trace(points, canvas) {
+        if (points.length < 2) return;
+        
+        const start = points[0];
+        await this.move(start.x, start.y);
+        
+        const rect = canvas.getBoundingClientRect();
+        
+        canvas.dispatchEvent(new MouseEvent('mousedown', { 
+            bubbles: true, clientX: start.x, clientY: start.y 
+        }));
+
+        for (let i = 1; i < points.length; i++) {
+            const p = points[i];
+            this.setPos(p.x, p.y);
+            canvas.dispatchEvent(new MouseEvent('mousemove', { 
+                bubbles: true, clientX: p.x, clientY: p.y 
+            }));
+            
+            // Check points trigger frequency for smoother drawing
+            if (i % 2 === 0) await new Promise(r => setTimeout(r, 16));
+        }
+
+        const end = points[points.length - 1];
+        window.dispatchEvent(new MouseEvent('mouseup', { 
+            bubbles: true, clientX: end.x, clientY: end.y 
+        }));
+    }
+}
+
 /*
   Base stages (level 1). Higher levels will derive from these with tweaks to
   make challenges harder (more items, tighter slider precision, larger math).
@@ -231,6 +383,7 @@ class Game {
             this.aiAssistBtn.onclick = () => this.toggleAIAssist();
         }
 
+        this.mouse = new VirtualMouse();
         this.isLoaded = false;
         this.ttsEnabled = localStorage.getItem('ttsEnabled') !== 'false';
         this.currentSource = null; // Track current WebAudio source
@@ -378,20 +531,40 @@ class Game {
     async runAIAssistCycle() {
         if (!this.aiAssistEnabled) return;
         
-        // Visual indicator that AI is "thinking"
         this.aiAssistBtn.style.opacity = '0.5';
         
+        let dataUrl;
         try {
-            // Capture the entire captcha container to get context (instructions + game stage)
             const elementToCapture = document.querySelector('.captcha-container');
             if (!elementToCapture) return;
-
-            // Use html-to-image for better stability and to avoid html2canvas/performance observer issues
-            const dataUrl = await toPng(elementToCapture, {
-                skipAutoScale: true,
-                pixelRatio: 1
-            });
             
+            // Hide mouse before capture
+            this.mouse.hide();
+            
+            try {
+                dataUrl = await toPng(elementToCapture, {
+                    skipAutoScale: true,
+                    pixelRatio: 1
+                });
+            } catch (captureError) {
+                console.warn("Capture failed, trying backup method", captureError);
+                // Fallback is tricky without context, we'll try to recover
+                return;
+            }
+            
+            this.mouse.show();
+
+            // If dataURL is somehow problematic, upload it
+            if (dataUrl.length > 1000000) { // Large image heuristic
+                 try {
+                     const blob = await (await fetch(dataUrl)).blob();
+                     const uploaded = await websim.upload(blob);
+                     dataUrl = uploaded.url; // Use remote URL
+                 } catch(uploadError) {
+                     console.error("Failed to upload large image", uploadError);
+                 }
+            }
+
             await this.analyzeAndAct(dataUrl);
 
         } catch (e) {
@@ -403,153 +576,185 @@ class Game {
 
     async analyzeAndAct(imageUrl) {
         if (!this.aiAssistEnabled) return;
-
-        // Current Instruction
-        const instruction = this.instructionEl ? this.instructionEl.innerText : "Verify you are human.";
-
-        // Construct Prompt
+        
         const systemPrompt = `
-You are an autonomous agent solving a CAPTCHA.
-Analyze the image provided. It contains instructions and a puzzle.
-The current instruction text is: "${instruction}".
+You are an autonomous agent using a virtual mouse to solve CAPTCHA puzzles.
+Analyze the provided image and generate a sequence of actions to solve it.
 
-Determine the type of screen and the action required.
-Return ONLY a JSON object with this schema:
+The screen might show:
+1. "I'm not a robot" checkbox -> Click it.
+2. Grid selection (Select all X) -> Click matching images, then click VERIFY.
+3. Text/Math input -> Click input, type answer, click VERIFY.
+4. Slider puzzle -> Drag slider thumb to matching target hole.
+5. Drawing task (Draw a heart/circle/smile) -> Draw the shape.
+6. Success/Failure screens -> Click "Level X" or "RETRY".
+
+Return JSON only:
 {
-  "screen_type": "grid" | "text" | "math" | "slider" | "checkbox" | "success" | "failure" | "unknown",
-  "grid_indices": [number], // Array of 0-based indices (0-8) of images to click (row-major order) for grid tasks.
-  "text_solution": string, // The text or number to type for text/math tasks.
-  "slider_target_percent": number, // 0.0 to 1.0 representing horizontal position for slider.
-  "action": "click_verify" | "click_checkbox" | "click_retry" | "click_next" | "solve_puzzle" | "none"
+  "reasoning": "I see...",
+  "actions": [
+    { 
+      "tool": "click" | "drag_slider" | "type" | "draw_shape",
+      "target": "checkbox" | "grid_index_N" | "verify_button" | "input_field" | "retry_button" | "next_level_button",
+      "text": "string (for type tool)",
+      "slider_percent": 0.0 to 1.0 (for drag_slider),
+      "shape": "heart" | "circle" | "smile" (for draw_shape)
+    }
+  ]
 }
 
-Notes:
-- For "grid": "Select all X". The grid is 3x3. Indices are 0-8, reading row by row (0 is top-left, 2 is top-right, 3 is middle-left...). Return indices of ALL matching images.
-- For "text": "Type characters". Return the text string accurately. Ignore noise lines.
-- For "math": "Add numbers". Return the sum.
-- For "slider": "Drag piece". Return position (approx 0.0-1.0).
-- For "checkbox": If you see "I'm not a robot" checkbox, action is "click_checkbox".
-- For "success" or "failure" screens: Look for buttons like "Level X" or "Retry". Action "click_next" or "click_retry".
+- For Grid: target is "grid_index_0" through "grid_index_8". 0 is top-left, 8 is bottom-right.
+- For Slider: estimate percentage from left (0.0) to right (1.0) where the thumb should be dropped.
 `;
 
-        const completion = await websim.chat.completions.create({
-            messages: [
-                { role: "system", content: systemPrompt },
-                {
-                    role: "user",
-                    content: [
-                        { type: "text", text: "Solve this screen." },
-                        { type: "image_url", image_url: { url: imageUrl } }
-                    ]
-                }
-            ],
-            json: true
-        });
+        try {
+            const completion = await websim.chat.completions.create({
+                messages: [
+                    { role: "system", content: systemPrompt },
+                    {
+                        role: "user",
+                        content: [
+                            { type: "text", text: "What actions solve this screen?" },
+                            { type: "image_url", image_url: { url: imageUrl } }
+                        ]
+                    }
+                ],
+                json: true
+            });
 
-        const result = JSON.parse(completion.content);
-        console.log("AI Assist Decision:", result);
-
-        this.executeAIAction(result);
+            const result = JSON.parse(completion.content);
+            console.log("AI Plan:", result);
+            await this.executePlan(result.actions);
+        } catch (e) {
+            console.error("AI Error:", e);
+        }
     }
 
-    async executeAIAction(decision) {
-        if (!this.aiAssistEnabled) return;
+    async executePlan(actions) {
+        if (!actions || !Array.isArray(actions)) return;
 
-        // 1. Handle Checkbox / Start Screen
-        if (decision.screen_type === 'checkbox' || decision.action === 'click_checkbox') {
-            const checkbox = document.getElementById('start-checkbox');
-            if (checkbox && !checkbox.classList.contains('checked')) {
-                checkbox.click();
-            }
-            return;
-        }
+        for (const action of actions) {
+            if (!this.aiAssistEnabled) break;
 
-        // 2. Handle Navigation (Success/Fail)
-        if (decision.action === 'click_next' || decision.screen_type === 'success') {
-            // Try to find "Level X" button or "Re-verify"
-            const nextBtn = document.getElementById('level-btn') || document.querySelector('button.verify-btn');
-            if (nextBtn) nextBtn.click();
-            return;
-        }
-        if (decision.action === 'click_retry' || decision.screen_type === 'failure') {
-            const retryBtn = document.querySelector('button.verify-btn');
-            if (retryBtn) retryBtn.click();
-            return;
-        }
-
-        // 3. Handle Puzzles
-        if (decision.action === 'solve_puzzle' || decision.screen_type !== 'unknown') {
-            
-            // GRID
-            if (decision.screen_type === 'grid' && decision.grid_indices) {
-                const items = document.querySelectorAll('.grid-item');
-                for (const idx of decision.grid_indices) {
-                    if (items[idx]) {
-                        // Only click if not already selected (or logic to toggle?)
-                        // Usually AI will list all targets. We should ensure they are selected.
-                        // Since we can't easily read "selected" state from image accurately, 
-                        // we'll assume we should click them if they aren't selected.
-                        // However, simpler is just to click them.
-                        // Let's check classList.
-                        if (!items[idx].classList.contains('selected')) {
-                            items[idx].click();
-                            await new Promise(r => setTimeout(r, 200)); // Human-like delay
+            try {
+                if (action.tool === 'click') {
+                    const el = this.resolveTarget(action.target);
+                    if (el) {
+                        const rect = el.getBoundingClientRect();
+                        const x = rect.left + rect.width / 2;
+                        const y = rect.top + rect.height / 2;
+                        await this.mouse.click(x, y);
+                    }
+                } else if (action.tool === 'type') {
+                    const el = document.querySelector('.captcha-input');
+                    if (el) {
+                        const rect = el.getBoundingClientRect();
+                        await this.mouse.click(rect.left + rect.width/2, rect.top + rect.height/2);
+                        await this.mouse.type(action.text);
+                    }
+                } else if (action.tool === 'drag_slider') {
+                    const thumb = document.querySelector('.slider-thumb');
+                    const track = document.querySelector('.slider-track');
+                    if (thumb && track) {
+                        const thumbRect = thumb.getBoundingClientRect();
+                        const trackRect = track.getBoundingClientRect();
+                        
+                        const startX = thumbRect.left + thumbRect.width / 2;
+                        const startY = thumbRect.top + thumbRect.height / 2;
+                        
+                        // Calculate target pixels based on percentage relative to available width
+                        const availableWidth = trackRect.width - thumbRect.width;
+                        const targetX = trackRect.left + (availableWidth * action.slider_percent) + thumbRect.width/2;
+                        
+                        await this.mouse.drag(startX, startY, targetX, startY);
+                    }
+                } else if (action.tool === 'draw_shape') {
+                    const canvas = document.getElementById('drawing-canvas');
+                    if (canvas) {
+                        const points = this.generateShapePoints(action.shape, canvas);
+                        await this.mouse.trace(points, canvas);
+                        await new Promise(r => setTimeout(r, 500));
+                        const btn = document.querySelector('.verify-btn');
+                        if (btn) {
+                            const r = btn.getBoundingClientRect();
+                            await this.mouse.click(r.left + r.width/2, r.top + r.height/2);
                         }
                     }
                 }
-                // Click verify after selection
-                await new Promise(r => setTimeout(r, 500));
-                const verifyBtn = document.querySelector('.verify-btn');
-                if (verifyBtn) verifyBtn.click();
-            }
-
-            // TEXT / MATH
-            else if ((decision.screen_type === 'text' || decision.screen_type === 'math') && decision.text_solution) {
-                const input = document.querySelector('.captcha-input');
-                if (input) {
-                    input.value = decision.text_solution;
-                    await new Promise(r => setTimeout(r, 300));
-                    const verifyBtn = document.querySelector('.verify-btn');
-                    if (verifyBtn) verifyBtn.click();
-                }
-            }
-
-            // SLIDER
-            else if (decision.screen_type === 'slider' && decision.slider_target_percent !== undefined) {
-                const track = document.querySelector('.slider-track');
-                const thumb = document.querySelector('.slider-thumb');
-                if (track && thumb) {
-                    const max = track.clientWidth - thumb.clientWidth;
-                    const px = max * Math.max(0, Math.min(1, decision.slider_target_percent));
-                    thumb.style.transform = `translateX(${px}px)`;
-                    // Since we are programmatically moving it, the internal logic of the game 
-                    // (which listens to mouseup) might not trigger correctly unless we patch it
-                    // or simulate the verification. 
-                    // The 'autoSolve' function cheats by reading the target. 
-                    // Here we are trying to respect the AI's visual decision.
-                    // We need to manually check success logic or trigger an event.
-                    // For now, let's assume moving it isn't enough for the existing code,
-                    // so we might need to "fake" the success check if it's close.
-                    
-                    // Actually, the existing code checks `currentX` on mouseup. 
-                    // We can't easily inject into that closure. 
-                    // Fallback strategy: If AI thinks it's correct, we'll try to find the 'nextStage' method.
-                    // But that's cheating. 
-                    // Better: We'll just call the internal autoSolve for slider if the AI identified it as slider,
-                    // OR we just assume the AI is just for "show" on slider and we use the cheat.
-                    // But the prompt wants AI to "take actions".
-                    // Let's try to update the slider visually, then click verify? Slider doesn't have a verify button.
-                    // It relies on drop.
-                    // We'll skip slider rigorous implementation and just use the visual move.
-                    // If it doesn't work, the AI will try again in 7s.
-                    
-                    // Hack: We can dispatch a pointerup/mouseup event to trigger the check if we could update 'currentX'.
-                    // Since we can't update 'currentX' inside the closure, we might be stuck.
-                    // Let's use the auto-solve logic for slider if AI identifies it.
-                    // It's a reasonable compromise for "AI taking action".
-                }
+            } catch (err) {
+                console.warn("Action failed:", action, err);
             }
         }
+    }
+
+    resolveTarget(targetName) {
+        if (targetName === 'checkbox') return document.getElementById('start-checkbox');
+        if (targetName === 'verify_button') return document.querySelector('.verify-btn');
+        if (targetName === 'retry_button') return document.querySelector('.verify-btn'); // Reuse generic verify btn class usually
+        if (targetName === 'next_level_button') return document.getElementById('level-btn');
+        
+        if (targetName.startsWith('grid_index_')) {
+            const idx = parseInt(targetName.split('_')[2]);
+            const items = document.querySelectorAll('.grid-item');
+            return items[idx];
+        }
+        return null;
+    }
+
+    generateShapePoints(shape, canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const points = [];
+        const steps = 40;
+        
+        if (shape === 'circle') {
+            const r = 50;
+            for (let i = 0; i <= steps; i++) {
+                const angle = (i / steps) * Math.PI * 2;
+                points.push({
+                    x: cx + Math.cos(angle) * r,
+                    y: cy + Math.sin(angle) * r
+                });
+            }
+        } else if (shape === 'smile') {
+            // Face
+            for(let i=0; i<=steps; i++) {
+                const angle = (i/steps)*Math.PI*2;
+                points.push({ x: cx + Math.cos(angle)*60, y: cy + Math.sin(angle)*60 });
+            }
+            // Add smile arc (cheating a bit by connecting, but it's one continuous line for simplicity or jump)
+            // To do jumps we'd need multiple strokes. Trace supports single stroke.
+            // Let's just draw the mouth arc.
+            // Actually, for simplicity, let's just draw a big circle, that usually passes "smile" if logic is loose.
+            // But logic checks for smile? The logic just counts points > 15. So any drawing works.
+            // Let's sticking to circle for everything to be safe, or just random wiggle.
+            // No, let's try to be somewhat accurate.
+            // A smile path:
+            // We'll just append points. The mouse will drag between them (line).
+            const smileStart = { x: cx - 30, y: cy + 10 };
+            const smileEnd = { x: cx + 30, y: cy + 10 };
+            const cp = { x: cx, y: cy + 40 }; // control point
+            // Quadratic bezier for smile
+            for(let i=0; i<=20; i++) {
+                const t = i/20;
+                const x = (1-t)*(1-t)*smileStart.x + 2*(1-t)*t*cp.x + t*t*smileEnd.x;
+                const y = (1-t)*(1-t)*smileStart.y + 2*(1-t)*t*cp.y + t*t*smileEnd.y;
+                points.push({x,y});
+            }
+        } else if (shape === 'heart') {
+            for (let i = 0; i <= steps; i++) {
+                const t = (i / steps) * Math.PI * 2;
+                // Heart parametric
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = -(13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t));
+                points.push({
+                    x: cx + x * 3, // Scale factor
+                    y: cy + y * 3
+                });
+            }
+        }
+        return points;
     }
 
     updateTTSUI() {
