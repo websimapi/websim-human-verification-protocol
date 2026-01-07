@@ -1,6 +1,6 @@
 import { audio } from './AudioProvider.js';
 import confetti from 'canvas-confetti';
-import html2canvas from 'html2canvas';
+import { toPng } from 'html-to-image';
 
 /*
   Base stages (level 1). Higher levels will derive from these with tweaks to
@@ -386,35 +386,13 @@ class Game {
             const elementToCapture = document.querySelector('.captcha-container');
             if (!elementToCapture) return;
 
-            const canvas = await html2canvas(elementToCapture, {
-                useCORS: true,
-                logging: false,
-                ignoreElements: (el) => el.tagName === 'BUTTON' && !el.classList.contains('grid-item') // Ignore buttons but keep grid items
+            // Use html-to-image for better stability and to avoid html2canvas/performance observer issues
+            const dataUrl = await toPng(elementToCapture, {
+                skipAutoScale: true,
+                pixelRatio: 1
             });
-
-            // Convert to blob
-            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
             
-            // Try direct base64 first
-            let imageUrl;
-            try {
-                imageUrl = await new Promise((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onloadend = () => resolve(reader.result);
-                    reader.onerror = reject;
-                    reader.readAsDataURL(blob);
-                });
-                await this.analyzeAndAct(imageUrl);
-            } catch (err) {
-                console.log('Direct image analysis failed or network error, trying fallback upload...', err);
-                // Fallback: Upload to websim storage
-                try {
-                    const uploadedUrl = await websim.upload(blob);
-                    await this.analyzeAndAct(uploadedUrl);
-                } catch (uploadErr) {
-                    console.error('Fallback upload also failed:', uploadErr);
-                }
-            }
+            await this.analyzeAndAct(dataUrl);
 
         } catch (e) {
             console.error('AI Assist Cycle Error:', e);
@@ -446,8 +424,8 @@ Return ONLY a JSON object with this schema:
 }
 
 Notes:
-- For "grid": "Select all X". Return indices of matching images.
-- For "text": "Type characters". Return the text string.
+- For "grid": "Select all X". The grid is 3x3. Indices are 0-8, reading row by row (0 is top-left, 2 is top-right, 3 is middle-left...). Return indices of ALL matching images.
+- For "text": "Type characters". Return the text string accurately. Ignore noise lines.
 - For "math": "Add numbers". Return the sum.
 - For "slider": "Drag piece". Return position (approx 0.0-1.0).
 - For "checkbox": If you see "I'm not a robot" checkbox, action is "click_checkbox".
